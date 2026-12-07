@@ -59,9 +59,12 @@ spec:
                   key: senha
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+          # Testa pela rede (127.0.0.1). Na primeira subida o PostgreSQL liga
+          # um servidor temporário só no socket local para criar o banco, e
+          # nessa hora ainda não aceita conexão de outros pods.
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "eiv", "-d", "eiv"]
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "eiv", "-d", "eiv"]
             periodSeconds: 5
           resources:
             requests:

@@ -29,6 +29,22 @@ spec:
         prometheus.io/path: /actuator/prometheus
         prometheus.io/port: "8080"
     spec:
+      # Roda antes da API e só termina quando o PostgreSQL aceita conexões.
+      # Sem isso a API subia antes do banco, não achava o PostgreSQL e
+      # reiniciava algumas vezes até ele ficar pronto.
+      initContainers:
+        - name: espera-banco
+          image: postgres:17
+          command:
+            - sh
+            - -c
+            - until pg_isready -h postgres -p 5432 -U eiv; do echo "Esperando o PostgreSQL"; sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
       containers:
         - name: api
           # O CI publica a imagem com a tag do commit e a latest.

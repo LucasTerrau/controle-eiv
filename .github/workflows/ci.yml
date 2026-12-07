@@ -161,6 +161,20 @@ jobs:
           kubectl -n $NS rollout status deployment/controle-eiv --timeout=300s
           kubectl -n $NS get pods -o wide
 
+      - name: Conferir se a API subiu sem reiniciar
+        run: |
+          reinicios=$(kubectl -n $NS get pods -l app=controle-eiv -o jsonpath='{range .items[*]}{.status.containerStatuses[0].restartCount}{" "}{end}')
+          echo "Reinícios de cada réplica: $reinicios"
+          for n in $reinicios; do
+            if [ "$n" != "0" ]; then
+              echo "Uma réplica reiniciou durante a subida. Log da execução anterior:"
+              kubectl -n $NS logs -l app=controle-eiv --previous --tail=60 --prefix || true
+              exit 1
+            fi
+          done
+          echo "Log do initContainer que espera o banco:"
+          kubectl -n $NS logs -l app=controle-eiv -c espera-banco --prefix
+
       - name: Testar a API pelo Service
         run: |
           kubectl -n $NS port-forward service/controle-eiv 8080:80 > /dev/null 2>&1 &
