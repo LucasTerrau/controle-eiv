@@ -84,6 +84,8 @@ Os manifestos ficam em [`k8s/`](k8s) e são juntados pelo Kustomize:
 - **PostgreSQL** num StatefulSet com disco próprio (PersistentVolumeClaim de 1 GB), um Service e um Secret com usuário e senha.
 - **API** num Deployment com 2 réplicas, um ConfigMap com o perfil `postgres` e o endereço do banco, e um Service na porta 80.
 
+Antes da API, cada pod roda um `initContainer` que só termina quando o PostgreSQL aceita conexões. Sem ele, a API subia antes do banco e reiniciava algumas vezes até achar o PostgreSQL (o CI mostrou 2 reinícios por réplica). Agora o CI falha se alguma réplica reiniciar na subida.
+
 Cada réplica da API tem limite de memória e três probes, que usam os endpoints do Actuator:
 
 | Probe | Endpoint | Para que serve |
@@ -112,7 +114,7 @@ O GitHub Actions roda o arquivo [`.github/workflows/ci.yml`](.github/workflows/c
 1. **Testes:** instala o Java 21, roda `./mvnw verify` e, se algum teste falhar, guarda o relatório do Surefire para download.
 2. **Imagem Docker:** só começa se os testes passarem. Monta a imagem pelo `Dockerfile`, sobe o container e espera a API responder em `/actuator/health`. Na `main`, publica a imagem no GitHub Container Registry (`ghcr.io/lucasterrau/controle-eiv`) com a tag do commit e a `latest`.
 3. **Prometheus e Grafana:** também depende dos testes. Confere a configuração e os alertas com o `promtool`, sobe tudo com `docker compose`, espera o Prometheus ler as métricas da API e verifica se o painel do Grafana foi carregado.
-4. **Kubernetes (kind):** também depende dos testes. Cria um cluster Kubernetes de teste dentro do próprio runner, carrega a imagem, aplica os manifestos e espera o banco e as duas réplicas ficarem prontos. Depois cadastra um processo pelo Service, confere se ele aparece na listagem, apaga um dos pods e espera o Kubernetes criar outro no lugar.
+4. **Kubernetes (kind):** também depende dos testes. Cria um cluster Kubernetes de teste dentro do próprio runner, carrega a imagem, aplica os manifestos, espera o banco e as duas réplicas ficarem prontos e confere se nenhuma réplica reiniciou na subida. Depois cadastra um processo pelo Service, confere se ele aparece na listagem, apaga um dos pods e espera o Kubernetes criar outro no lugar.
 
 O pull request só deve entrar na `main` com os quatro jobs verdes.
 
