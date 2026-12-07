@@ -22,7 +22,7 @@ Este projeto é essa ideia posta em prática, feita para estudar Java e Spring B
 
 ## Tecnologias
 
-Java 21 · Spring Boot 4 (Web MVC, Data JPA, Validation) · PostgreSQL · H2 · Flyway · JUnit 5 + AssertJ + MockMvc · OpenAPI/Swagger · Docker
+Java 21 · Spring Boot 4 (Web MVC, Data JPA, Validation, Actuator) · PostgreSQL · H2 · Flyway · JUnit 5 + AssertJ + MockMvc · OpenAPI/Swagger · Docker · Micrometer + Prometheus + Grafana · GitHub Actions
 
 ## Como rodar
 
@@ -37,11 +37,13 @@ No Windows, use `mvnw.cmd spring-boot:run`. A API sobe em `http://localhost:8080
 - Documentação interativa (Swagger): http://localhost:8080/swagger-ui.html
 - Console do banco H2: http://localhost:8080/h2-console (JDBC URL `jdbc:h2:mem:eiv`, usuário `sa`)
 
-**Opção 2: com Docker (PostgreSQL)**
+**Opção 2: com Docker (PostgreSQL, Prometheus e Grafana)**
 
 ```bash
 docker compose up --build
 ```
+
+Sobe a API, o banco e a parte de monitoramento descrita mais abaixo.
 
 **Testes**
 
@@ -49,16 +51,40 @@ docker compose up --build
 ./mvnw test
 ```
 
-São 19 testes: regras de prazo na entidade, cálculo da situação com data fixa e a API de ponta a ponta.
+São 21 testes: regras de prazo na entidade, cálculo da situação com data fixa, a API de ponta a ponta e os endpoints de monitoramento.
+
+## Monitoramento
+
+A API publica métricas pelo Spring Boot Actuator com o Micrometer, e o `docker compose` sobe junto um Prometheus e um Grafana já configurados.
+
+| Serviço | Endereço | O que tem lá |
+|---|---|---|
+| Health check | http://localhost:8080/actuator/health | `UP` quando a API e o banco estão respondendo |
+| Métricas | http://localhost:8080/actuator/prometheus | Tudo o que o Prometheus coleta, em texto |
+| Prometheus | http://localhost:9090 | Consultas em PromQL e os alertas em `/alerts` |
+| Grafana | http://localhost:3000 | Painel "Controle de EIV", aberto sem login (para editar, `admin`/`admin`) |
+
+Além das métricas padrão (requisições, tempo de resposta, memória da JVM), a API tem uma métrica própria, `eiv_processos`, com quantos processos há em cada situação do prazo. Assim dá para acompanhar o negócio no mesmo painel da infraestrutura.
+
+O painel mostra se a API está no ar, quantos processos estão vencidos ou vencem nos próximos 7 dias, requisições por rota, tempo de resposta (p95), respostas com erro e memória.
+
+Os alertas ficam em [`monitoramento/prometheus/alertas.yml`](monitoramento/prometheus/alertas.yml):
+
+- `ApiForaDoAr`: o Prometheus não consegue ler a API há 1 minuto.
+- `ErrosNaApi`: a API devolve erro 5xx há 5 minutos.
+- `ProcessosVencidos`: existe processo com o prazo de análise vencido.
+
+Num ambiente de verdade, o `/actuator/prometheus` não ficaria aberto para a internet, e os alertas iriam para um Alertmanager que avisa por e-mail ou chat.
 
 ## Integração contínua
 
-O GitHub Actions roda o arquivo [`.github/workflows/ci.yml`](.github/workflows/ci.yml) a cada push na `main` e em cada pull request, em dois jobs:
+O GitHub Actions roda o arquivo [`.github/workflows/ci.yml`](.github/workflows/ci.yml) a cada push na `main` e em cada pull request, em três jobs:
 
 1. **Testes:** instala o Java 21, roda `./mvnw verify` e, se algum teste falhar, guarda o relatório do Surefire para download.
-2. **Imagem Docker:** só começa se os testes passarem. Monta a imagem pelo `Dockerfile`, sobe o container e espera a API responder em `/api/processos/resumo`. Na `main`, publica a imagem no GitHub Container Registry (`ghcr.io/lucasterrau/controle-eiv`) com a tag do commit e a `latest`.
+2. **Imagem Docker:** só começa se os testes passarem. Monta a imagem pelo `Dockerfile`, sobe o container e espera a API responder em `/actuator/health`. Na `main`, publica a imagem no GitHub Container Registry (`ghcr.io/lucasterrau/controle-eiv`) com a tag do commit e a `latest`.
+3. **Prometheus e Grafana:** também depende dos testes. Confere a configuração e os alertas com o `promtool`, sobe tudo com `docker compose`, espera o Prometheus ler as métricas da API e verifica se o painel do Grafana foi carregado.
 
-O pull request só deve entrar na `main` com os dois jobs verdes.
+O pull request só deve entrar na `main` com os três jobs verdes.
 
 ## Endpoints
 

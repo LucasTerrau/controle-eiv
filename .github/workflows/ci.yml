@@ -1,5 +1,6 @@
 # Pipeline do controle-eiv: roda os testes, monta a imagem Docker,
-# confere se a API sobe dentro do container e, na main, publica a imagem.
+# confere se a API sobe dentro do container, testa a stack de
+# monitoramento (Prometheus e Grafana) e, na main, publica a imagem.
 name: CI
 
 on:
@@ -56,7 +57,7 @@ jobs:
         run: |
           docker run -d --name eiv -p 8080:8080 $IMAGEM:${{ github.sha }}
           for i in $(seq 1 30); do
-            if curl -fsS http://localhost:8080/api/processos/resumo; then
+            if curl -fsS http://localhost:8080/actuator/health; then
               echo
               echo "API respondeu depois de ${i} tentativa(s)"
               exit 0
@@ -74,3 +75,56 @@ jobs:
           docker tag $IMAGEM:${{ github.sha }} $IMAGEM:latest
           docker push $IMAGEM:${{ github.sha }}
           docker push $IMAGEM:latest
+
+  monitoramento:
+    name: Prometheus e Grafana
+    needs: testes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v5
+
+      - name: Conferir a configuração e os alertas do Prometheus
+        run: >
+          docker run --rm --entrypoint promtool
+          -v "$PWD/monitoramento/prometheus:/etc/prometheus:ro"
+          prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml
+
+      - name: Subir a API, o banco, o Prometheus e o Grafana
+        run: docker compose up -d --build
+
+      - name: Esperar o Prometheus ler as métricas da API
+        run: |
+          consultar() {
+            curl -s -G http://localhost:9090/api/v1/query --data-urlencode "query=$1"
+          }
+          for i in $(seq 1 40); do
+            up=$(consultar 'up{job="controle-eiv"}' | jq -r '.data.result[0].value[1] // "0"')
+            if [ "$up" = "1" ]; then
+              echo "Prometheus lendo a API depois de ${i} tentativa(s)"
+              break
+            fi
+            if [ "$i" = "40" ]; then
+              echo "O Prometheus não conseguiu ler a API em 2 minutos"
+              exit 1
+            fi
+            sleep 3
+          done
+          echo "A API publica uma série de eiv_processos para cada uma das 5 situações:"
+          consultar 'eiv_processos' | jq -e '.data.result | length == 5'
+
+      - name: Conferir se o painel do Grafana foi carregado
+        run: |
+          for i in $(seq 1 20); do
+            curl -fsS http://localhost:3000/api/health && break
+            sleep 3
+          done
+          curl -fsS 'http://localhost:3000/api/search?query=EIV' | jq -e '.[] | select(.uid == "controle-eiv")'
+
+      - name: Mostrar os logs se algo falhar
+        if: failure()
+        run: docker compose logs
+
+      - name: Desligar tudo
+        if: always()
+        run: docker compose down -v
