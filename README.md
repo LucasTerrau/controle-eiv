@@ -1,5 +1,7 @@
 # Controle de Prazos de EIV
 
+[![CI](https://github.com/LucasTerrau/controle-eiv/actions/workflows/ci.yml/badge.svg)](https://github.com/LucasTerrau/controle-eiv/actions/workflows/ci.yml)
+
 API REST para acompanhar os prazos de análise de processos de **Estudo de Impacto de Vizinhança (EIV)** em uma prefeitura.
 
 ## Por que este projeto existe
@@ -49,6 +51,15 @@ docker compose up --build
 
 São 19 testes: regras de prazo na entidade, cálculo da situação com data fixa e a API de ponta a ponta.
 
+## Integração contínua
+
+O GitHub Actions roda o arquivo [`.github/workflows/ci.yml`](.github/workflows/ci.yml) a cada push na `main` e em cada pull request, em dois jobs:
+
+1. **Testes:** instala o Java 21, roda `./mvnw verify` e, se algum teste falhar, guarda o relatório do Surefire para download.
+2. **Imagem Docker:** só começa se os testes passarem. Monta a imagem pelo `Dockerfile`, sobe o container e espera a API responder em `/api/processos/resumo`. Na `main`, publica a imagem no GitHub Container Registry (`ghcr.io/lucasterrau/controle-eiv`) com a tag do commit e a `latest`.
+
+O pull request só deve entrar na `main` com os dois jobs verdes.
+
 ## Endpoints
 
 | Método | Rota | Descrição |
@@ -83,7 +94,7 @@ Erros seguem o padrão Problem Details (RFC 9457). Um cadastro com campos faltan
 
 - **Prazo em dias corridos.** Prefeituras diferentes contam prazos de formas diferentes. Aqui o prazo é configurável (`eiv.prazo-padrao-dias`), mas a contagem é sempre em dias corridos. Dias úteis seriam uma boa evolução.
 - **Regra de suspensão dentro da entidade.** A lógica de somar os dias parados fica em `ProcessoEiv.alterarStatus`, e não no service, para que nenhum caminho do código consiga mudar o status sem atualizar o vencimento.
-- **Data de hoje injetada (`Clock`).** O cálculo de "vencido" depende do dia atual. Com um `Clock` injetado, os testes fixam a data e não quebram com o passar do tempo.
+- **Data de hoje injetada (`Clock`).** O cálculo de "vencido" depende do dia atual. Com um `Clock` injetado, os testes fixam a data e não quebram com o passar do tempo. A validação `@PastOrPresent` usa o mesmo `Clock` (configurado em `ConfiguracaoGeral`), porque sem isso ela olha a data real do computador e um teste de "data no futuro" passava a falhar quando o calendário alcançava a data fixa.
 - **Esquema versionado com Flyway.** O banco é criado por migrations, e o Hibernate só valida se as entidades batem com as tabelas.
 
 ## Próximos passos
