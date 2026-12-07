@@ -9,7 +9,10 @@ import br.com.lucasterra.eiv.processo.dto.ResumoPrazos;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional(readOnly = true)
@@ -92,6 +95,13 @@ public class ProcessoEivService {
                 .map(calculadora::situacao)
                 .toList();
         return ResumoPrazos.de(situacoes);
+    }
+
+    /** Quantos processos há em cada situação do prazo. Alimenta a métrica eiv_processos. */
+    public Map<SituacaoPrazo, Long> contarPorSituacao() {
+        return repository.findAll().stream()
+                .collect(Collectors.groupingBy(calculadora::situacao,
+                        () -> new EnumMap<>(SituacaoPrazo.class), Collectors.counting()));
     }
 
     private ProcessoEiv encontrar(Long id) {

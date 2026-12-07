@@ -1,0 +1,26 @@
+# Alertas avaliados pelo Prometheus. Aparecem em http://localhost:9090/alerts.
+groups:
+  - name: controle-eiv
+    rules:
+      - alert: ApiForaDoAr
+        expr: up{job="controle-eiv"} == 0
+        for: 1m
+        labels:
+          severidade: critica
+        annotations:
+          resumo: A API do controle-eiv não responde ao Prometheus há 1 minuto.
+
+      - alert: ErrosNaApi
+        expr: sum(rate(http_server_requests_seconds_count{job="controle-eiv", status=~"5.."}[5m])) > 0.1
+        for: 5m
+        labels:
+          severidade: critica
+        annotations:
+          resumo: A API está devolvendo erro 5xx há 5 minutos.
+
+      - alert: ProcessosVencidos
+        expr: eiv_processos{situacao="VENCIDO"} > 0
+        labels:
+          severidade: aviso
+        annotations:
+          resumo: "{{ $value }} processo(s) de EIV com o prazo de análise vencido."

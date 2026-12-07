@@ -1,0 +1,13 @@
+# O Prometheus lê as métricas da API a cada 15 segundos.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - alertas.yml
+
+scrape_configs:
+  - job_name: controle-eiv
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['api:8080']
