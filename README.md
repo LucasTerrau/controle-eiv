@@ -22,7 +22,7 @@ Este projeto é essa ideia posta em prática, feita para estudar Java e Spring B
 
 ## Tecnologias
 
-Java 21 · Spring Boot 4 (Web MVC, Data JPA, Validation, Actuator) · PostgreSQL · H2 · Flyway · JUnit 5 + AssertJ + MockMvc · OpenAPI/Swagger · Docker · Micrometer + Prometheus + Grafana · GitHub Actions
+Java 21 · Spring Boot 4 (Web MVC, Data JPA, Validation, Actuator) · PostgreSQL · H2 · Flyway · JUnit 5 + AssertJ + MockMvc · OpenAPI/Swagger · Docker · Micrometer + Prometheus + Grafana · Kubernetes (kind) · GitHub Actions
 
 ## Como rodar
 
@@ -51,7 +51,7 @@ Sobe a API, o banco e a parte de monitoramento descrita mais abaixo.
 ./mvnw test
 ```
 
-São 21 testes: regras de prazo na entidade, cálculo da situação com data fixa, a API de ponta a ponta e os endpoints de monitoramento.
+São 22 testes: regras de prazo na entidade, cálculo da situação com data fixa, a API de ponta a ponta e os endpoints de monitoramento e de saúde.
 
 ## Monitoramento
 
@@ -76,15 +76,45 @@ Os alertas ficam em [`monitoramento/prometheus/alertas.yml`](monitoramento/prome
 
 Num ambiente de verdade, o `/actuator/prometheus` não ficaria aberto para a internet, e os alertas iriam para um Alertmanager que avisa por e-mail ou chat.
 
+## Kubernetes
+
+Os manifestos ficam em [`k8s/`](k8s) e são juntados pelo Kustomize:
+
+- **Namespace** `controle-eiv`, para separar tudo do resto do cluster.
+- **PostgreSQL** num StatefulSet com disco próprio (PersistentVolumeClaim de 1 GB), um Service e um Secret com usuário e senha.
+- **API** num Deployment com 2 réplicas, um ConfigMap com o perfil `postgres` e o endereço do banco, e um Service na porta 80.
+
+Cada réplica da API tem limite de memória e três probes, que usam os endpoints do Actuator:
+
+| Probe | Endpoint | Para que serve |
+|---|---|---|
+| `startupProbe` | `/actuator/health/liveness` | Dá até 150 segundos para o Java subir antes de as outras probes valerem |
+| `livenessProbe` | `/actuator/health/liveness` | Se a API travar, o Kubernetes reinicia o container |
+| `readinessProbe` | `/actuator/health/readiness` | O pod só recebe requisições do Service quando está pronto |
+
+Para testar num cluster local com o [kind](https://kind.sigs.k8s.io) (precisa de Docker):
+
+```bash
+kind create cluster --name eiv
+docker build -t ghcr.io/lucasterrau/controle-eiv:latest .
+kind load docker-image ghcr.io/lucasterrau/controle-eiv:latest --name eiv
+kubectl apply -k k8s
+kubectl -n controle-eiv rollout status deployment/controle-eiv
+kubectl -n controle-eiv port-forward service/controle-eiv 8080:80
+```
+
+No cluster a API sobe sem os processos de exemplo (`EIV_DADOS_EXEMPLO=false`), porque as duas réplicas tentariam cadastrá-los ao mesmo tempo. O Secret está no Git só por ser um projeto de estudo. Num cluster de verdade, a senha viria de um cofre de segredos.
+
 ## Integração contínua
 
-O GitHub Actions roda o arquivo [`.github/workflows/ci.yml`](.github/workflows/ci.yml) a cada push na `main` e em cada pull request, em três jobs:
+O GitHub Actions roda o arquivo [`.github/workflows/ci.yml`](.github/workflows/ci.yml) a cada push na `main` e em cada pull request, em quatro jobs:
 
 1. **Testes:** instala o Java 21, roda `./mvnw verify` e, se algum teste falhar, guarda o relatório do Surefire para download.
 2. **Imagem Docker:** só começa se os testes passarem. Monta a imagem pelo `Dockerfile`, sobe o container e espera a API responder em `/actuator/health`. Na `main`, publica a imagem no GitHub Container Registry (`ghcr.io/lucasterrau/controle-eiv`) com a tag do commit e a `latest`.
 3. **Prometheus e Grafana:** também depende dos testes. Confere a configuração e os alertas com o `promtool`, sobe tudo com `docker compose`, espera o Prometheus ler as métricas da API e verifica se o painel do Grafana foi carregado.
+4. **Kubernetes (kind):** também depende dos testes. Cria um cluster Kubernetes de teste dentro do próprio runner, carrega a imagem, aplica os manifestos e espera o banco e as duas réplicas ficarem prontos. Depois cadastra um processo pelo Service, confere se ele aparece na listagem, apaga um dos pods e espera o Kubernetes criar outro no lugar.
 
-O pull request só deve entrar na `main` com os três jobs verdes.
+O pull request só deve entrar na `main` com os quatro jobs verdes.
 
 ## Endpoints
 
@@ -128,6 +158,7 @@ Erros seguem o padrão Problem Details (RFC 9457). Um cadastro com campos faltan
 - Contagem em dias úteis, considerando feriados municipais
 - Envio de e-mail ao engenheiro responsável quando um processo entra nos alertas
 - Autenticação e perfis (servidor, engenheiro, gestor)
+- Escalar a API sozinho conforme o uso (HorizontalPodAutoscaler) e coletar as métricas do cluster com o Prometheus
 - Tela web para consulta dos processos
 
 ---

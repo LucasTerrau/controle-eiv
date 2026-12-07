@@ -1,6 +1,7 @@
 # Pipeline do controle-eiv: roda os testes, monta a imagem Docker,
 # confere se a API sobe dentro do container, testa a stack de
-# monitoramento (Prometheus e Grafana) e, na main, publica a imagem.
+# monitoramento (Prometheus e Grafana), sobe a API num cluster
+# Kubernetes de teste e, na main, publica a imagem.
 name: CI
 
 on:
@@ -128,3 +129,72 @@ jobs:
       - name: Desligar tudo
         if: always()
         run: docker compose down -v
+
+  kubernetes:
+    name: Kubernetes (kind)
+    needs: testes
+    runs-on: ubuntu-latest
+    env:
+      IMAGEM: ghcr.io/lucasterrau/controle-eiv:latest
+      NS: controle-eiv
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v5
+
+      - name: Montar a imagem
+        run: docker build -t $IMAGEM .
+
+      - name: Criar um cluster Kubernetes de teste com o kind
+        uses: helm/kind-action@v1.15.2
+        with:
+          cluster_name: eiv
+
+      - name: Carregar a imagem dentro do cluster
+        run: kind load docker-image $IMAGEM --name eiv
+
+      - name: Aplicar os manifestos
+        run: kubectl apply -k k8s
+
+      - name: Esperar o banco e as duas réplicas da API ficarem prontos
+        run: |
+          kubectl -n $NS rollout status statefulset/postgres --timeout=180s
+          kubectl -n $NS rollout status deployment/controle-eiv --timeout=300s
+          kubectl -n $NS get pods -o wide
+
+      - name: Testar a API pelo Service
+        run: |
+          kubectl -n $NS port-forward service/controle-eiv 8080:80 > /dev/null 2>&1 &
+          for i in $(seq 1 20); do
+            curl -fsS http://localhost:8080/actuator/health && break
+            sleep 2
+          done
+          echo
+          hoje=$(TZ=America/Sao_Paulo date +%F)
+          dados=$(printf '{"numeroProtocolo": "EIV-K8S-0001", "empreendimento": "Teste no cluster", "requerente": "CI", "endereco": "Rua do Kind, 1", "dataProtocolo": "%s"}' "$hoje")
+          curl -fsS -X POST http://localhost:8080/api/processos -H 'Content-Type: application/json' -d "$dados"
+          echo
+          curl -fsS http://localhost:8080/api/processos | jq -e '.[] | select(.numeroProtocolo == "EIV-K8S-0001")'
+
+      - name: Apagar um pod e conferir se o Kubernetes cria outro
+        run: |
+          pod=$(kubectl -n $NS get pods -l app=controle-eiv -o jsonpath='{.items[0].metadata.name}')
+          echo "Apagando o pod $pod"
+          kubectl -n $NS delete pod "$pod" --wait=false
+          for i in $(seq 1 60); do
+            prontos=$(kubectl -n $NS get deployment controle-eiv -o jsonpath='{.status.readyReplicas}')
+            if ! kubectl -n $NS get pod "$pod" > /dev/null 2>&1 && [ "$prontos" = "2" ]; then
+              echo "O Kubernetes recriou o pod e voltou a ter 2 réplicas prontas"
+              kubectl -n $NS get pods
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "O deployment não voltou a ter 2 réplicas prontas em 3 minutos"
+          exit 1
+
+      - name: Mostrar o estado do cluster se algo falhar
+        if: failure()
+        run: |
+          kubectl -n $NS get all
+          kubectl -n $NS describe pods
+          kubectl -n $NS logs -l app=controle-eiv --tail=100 --prefix

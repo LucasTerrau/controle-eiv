@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Confere os endpoints que o Prometheus e o Docker usam, com a data fixada em 05/10/2026. */
+/** Confere os endpoints que o Prometheus, o Docker e o Kubernetes usam, com a data fixada em 05/10/2026. */
 @SpringBootTest(properties = "eiv.dados-exemplo=false")
 @AutoConfigureMetrics
 class MonitoramentoTest {
@@ -61,6 +61,16 @@ class MonitoramentoTest {
     @Test
     void healthDizQueAApiEstaNoAr() throws Exception {
         mvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
+    void probesDoKubernetesRespondem() throws Exception {
+        mvc.perform(get("/actuator/health/liveness"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+        mvc.perform(get("/actuator/health/readiness"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
     }
